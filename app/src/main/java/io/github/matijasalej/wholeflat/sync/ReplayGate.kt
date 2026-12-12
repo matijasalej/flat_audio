@@ -8,6 +8,8 @@ package io.github.matijasalej.wholeflat.sync
  *
  * The capture still hears the muted app: AudioFlinger gives a track whose app may not play audio the volume 0 in its mixer, but the copy for
  * the capture is taken from the track's frames before any volume is applied (`Track::interceptBuffer` in `releaseBuffer`, Android 14).
+ * That holds for the app's AudioTrack only: its AAudio player gets no copy at all, so while it plays the mute leaves nothing to replay
+ * ([UnheardWatch]).
  *
  * The mute is the switch. Muted, the room is replayed (without the replay it would be silent); not muted, it is not (it would hear the music
  * twice, the second time a second late). Pure logic.
@@ -35,14 +37,27 @@ object ReplayGate {
      *   One that only paused does not count: the replay goes on with the silence, so the first second after Spotify's next Play is not lost.
      * @param boxAwake the box's screen is on. Asleep, its HDMI output and the TV are off and nothing plays (the app keeps the box awake
      *   while the music plays), and a track there takes nothing: no replay, and nothing to warn of.
+     * @param spotifyUnheard the muted Spotify app plays, but the capture has heard nothing of it for a while ([UnheardWatch]): it plays
+     *   through its AAudio player, which the capture is not given. A replay would only be silence; the room is silent and the phone says so.
      */
-    fun decide(muted: Boolean?, captureRunning: Boolean, otherPlaying: String?, boxAwake: Boolean = true): Decision = when {
+    fun decide(
+        muted: Boolean?,
+        captureRunning: Boolean,
+        otherPlaying: String?,
+        boxAwake: Boolean = true,
+        spotifyUnheard: Boolean = false,
+    ): Decision = when {
         muted == null -> Decision(false, "whether the Spotify app is muted cannot be read, so nothing is replayed", silent = true)
         !muted -> Decision(false, "the Spotify app plays on HDMI itself (its PLAY_AUDIO is allowed)")
         !boxAwake -> Decision(false, "the box sleeps: its HDMI output and the TV are off")
         !captureRunning -> Decision(false, "the Spotify app is muted, but the capture does not run: there is nothing to replay", silent = true)
         // the Cast receiver is captured too, and it is not muted: its sound is in the room already
         otherPlaying != null && otherPlaying != SPOTIFY_TV -> Decision(false, "$otherPlaying plays and is not muted: a replay would be heard twice")
+        spotifyUnheard -> Decision(
+            false,
+            "the Spotify app is muted and plays, but the capture hears nothing of it: it plays through its AAudio player, which the capture is not given",
+            silent = true,
+        )
         else -> Decision(true, "the Spotify app is muted: the living room is its capture, replayed on HDMI")
     }
 

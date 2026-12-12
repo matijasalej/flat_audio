@@ -64,6 +64,22 @@ class ReplayGateTest {
     }
 
     @Test
+    fun aMutedAppTheCaptureDoesNotHearIsNotReplayedAndThePhoneSaysSo() {
+        // its AAudio player: muted on HDMI, and no copy for the capture, so a replay would be silence
+        val d = ReplayGate.decide(muted = true, captureRunning = true, otherPlaying = null, spotifyUnheard = true)
+        assertFalse(d.replay)
+        assertTrue(d.silent)
+        assertTrue(d.why.contains("AAudio"))
+        assertTrue(ReplayGate.warning(d)!!.contains(ReplayGate.UNMUTE_COMMAND))
+    }
+
+    @Test
+    fun unheardDoesNotMatterWhenTheAppIsNotMutedOrTheBoxSleeps() {
+        assertFalse(ReplayGate.decide(muted = false, captureRunning = true, otherPlaying = null, spotifyUnheard = true).silent)
+        assertFalse(ReplayGate.decide(muted = true, captureRunning = true, otherPlaying = null, boxAwake = false, spotifyUnheard = true).silent)
+    }
+
+    @Test
     fun theCommandsNameTheSpotifyAppAndTheOp() {
         assertEquals("adb shell cmd appops set com.spotify.tv.android PLAY_AUDIO ignore", ReplayGate.MUTE_COMMAND)
         assertEquals("adb shell cmd appops set com.spotify.tv.android PLAY_AUDIO allow", ReplayGate.UNMUTE_COMMAND)

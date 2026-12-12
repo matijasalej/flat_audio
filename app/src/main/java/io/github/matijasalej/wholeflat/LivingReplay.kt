@@ -18,7 +18,9 @@ import io.github.matijasalej.wholeflat.sync.CalibrationClicks
 import io.github.matijasalej.wholeflat.sync.ClickTrack
 import io.github.matijasalej.wholeflat.sync.ReplayGate
 import io.github.matijasalej.wholeflat.sync.ReplaySteer
+import io.github.matijasalej.wholeflat.sync.ReplaySwitch
 import io.github.matijasalej.wholeflat.sync.Stretch
+import io.github.matijasalej.wholeflat.sync.UnheardWatch
 import org.json.JSONObject
 
 /**
@@ -100,6 +102,7 @@ class LivingReplay(
     private var sinceMs = 0L
 
     private val steer = ReplaySteer(RATE)
+    private val unheardWatch = UnheardWatch()
     private val lock = Any()
 
     @Volatile
@@ -306,12 +309,32 @@ class LivingReplay(
         } catch (e: Exception) {
             true
         }
-        val d = ReplayGate.decide(m, captureRunning(), other, awake)
+        val capturing = captureRunning()
+        val spotifyPlays = info != null && info.playing && info.packageName == ReplayGate.SPOTIFY_TV
+        val wasUnheard = unheardWatch.unheard
+        val unheard = unheardWatch.update(SystemClock.elapsedRealtime(), m == true && spotifyPlays && capturing, feed.levelDb())
+        val d = ReplayGate.decide(m, capturing, other, awake, unheard)
         if (d.replay != decision.replay || d.silent != decision.silent) {
             if (d.replay) AppLog.add(TAG, "the living room is replayed on HDMI: ${d.why}") else AppLog.add(TAG, "no replay: ${d.why}")
         }
+        if (unheard && !wasUnheard) giveSpotifyItsSound()
         decision = d
         why = d.why
+    }
+
+    /**
+     * The muted Spotify app plays through its AAudio player, which the capture is not given ([UnheardWatch]): the living room hears nothing,
+     * and the kitchen would get only silence too. Its own sound is better than none, so the mute is taken off (Synced on HDMI off) when the
+     * box's adb is known to answer; a connection that would first ask on the TV is not started for it. Otherwise the phone page says how.
+     */
+    private fun giveSpotifyItsSound() {
+        val adb = AppState.adbSelf
+        if (adb != null && adb.link == ReplaySwitch.Link.READY) {
+            AppLog.add(TAG, "the capture hears nothing of the muted Spotify app (its AAudio player): its own sound is given back")
+            adb.switch(false)
+        } else {
+            AppLog.error(TAG, "the capture hears nothing of the muted Spotify app (its AAudio player), and the box's adb is not ready: ${ReplayGate.UNMUTE_COMMAND}")
+        }
     }
 
     /** Whether the Spotify app's own sound is muted (its PLAY_AUDIO ignored or refused); null when that cannot be read. */
@@ -423,6 +446,7 @@ class LivingReplay(
         o.put("state", state)
         o.put("why", why)
         o.put("spotify_muted", muted ?: JSONObject.NULL)
+        o.put("spotify_unheard", unheardWatch.unheard)
         o.put("delay_ms", v.livingReplayMs)
         o.put("tv_ms", v.livingReplayTvMs)
         o.put("for_s", if (sinceMs == 0L) JSONObject.NULL else (SystemClock.elapsedRealtime() - sinceMs) / 1000)
